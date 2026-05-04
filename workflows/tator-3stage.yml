@@ -1,0 +1,369 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: onnx-load-tator-
+  namespace: default
+  labels:
+    workflow-type: tator-algorithm
+    model: onnx
+    compute: gpu
+  annotations:
+    description: "ONNX detection-only workflow for Tator (generate + upload; tracking disabled)"
+    maintained-by: "argo-workflows"
+spec:
+  entrypoint: detect-and-load
+  serviceAccountName: default
+
+  ttlStrategy:
+    secondsAfterSuccess: 86400
+    secondsAfterFailure: 43200
+
+  arguments:
+    parameters:
+    # Tator-provided parameters (required)
+    - name: project_id
+    - name: media_ids
+    - name: host
+    - name: rest_token
+    - name: version_id
+
+    # ONNX model parameters
+    - name: onnx_model
+      value: "/mnt/DeepSea-AI/models/bio/yolov11/model.onnx"
+    - name: onnx_batch_size
+      value: "8"
+
+    # Detection / NMS
+    - name: detection_threshold
+      value: "0.05"
+    - name: nms_iou_threshold
+      value: "0.2"
+
+    # Video processing
+    - name: frame_buffer_size
+      value: "240"
+    - name: stride
+      value: "1"
+    - name: start_seconds
+      value: "0"
+    - name: max_seconds
+      value: "0"
+
+    # Tracking parameters (kept for compatibility; ignored when DISABLE_TRACKING=true)
+    - name: min_track_frames
+      value: "3"
+    - name: max_age
+      value: "3"
+    - name: max_obs
+      value: "300"
+    - name: det_thresh
+      value: "0.5"
+    - name: track_iou_threshold
+      value: "0.1"
+
+    # Optional ONNX classifier (overrides detector class IDs when set).
+    # Labels are auto-loaded from config.json/labels.json next to the model,
+    # and preprocessing from preprocessor_config.json (HF ViTImageProcessor-style).
+    - name: classify_model
+      value: ""
+    - name: classify_batch_size
+      value: "32"
+    - name: classify_input_name
+      value: ""
+    - name: classify_logits_output
+      value: ""
+
+    # Track loading parameters
+    - name: iou_threshold
+      value: "0.3"
+    - name: frame_gap
+      value: "5"
+    - name: best_label_box_only
+      value: "true"
+
+    # Directories
+    - name: download_dir
+      value: "/tmp"
+    - name: output_dir
+      value: "/work/output"
+
+    # ONNX script diagnostics (detection-generation step only)
+    - name: onnx_track_debug
+      value: "false"
+    - name: log_level
+      value: "INFO"
+
+    # User/group IDs for pod security context
+    - name: uid
+      value: "582"
+    - name: gid
+      value: "20"
+
+    # Export: copy results from PVC to a shared hostPath
+    - name: export_dir
+      value: "/mnt/DeepSea-AI/data/onnx_track_exports/{{workflow.name}}"
+
+  volumeClaimTemplates:
+  - metadata:
+      name: workdir
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      resources:
+        requests:
+          storage: 20Gi
+  volumes:
+  - name: dsai-volume
+    hostPath:
+      path: /mnt/DeepSea-AI
+  - name: m3-volume
+    hostPath:
+      path: /mnt/M3
+
+  templates:
+  - name: detect-and-load
+    steps:
+    - - name: generate-detections
+        template: detection-generation
+    - - name: load-detections
+        template: track-loading
+        arguments:
+          parameters:
+          - name: archives
+            value: "{{steps.generate-detections.outputs.parameters.archives}}"
+    - - name: export-results
+        template: export-to-dsai-share
+        arguments:
+          parameters:
+          - name: export_dir
+            value: "{{workflow.parameters.export_dir}}"
+
+  - name: detection-generation
+    outputs:
+      parameters:
+      - name: archives
+        valueFrom:
+          path: /tmp/archives.txt
+    container:
+      image: registry:5000/onnx:latest
+      imagePullPolicy: Always
+      securityContext:
+        runAsUser: 582
+        runAsGroup: 20
+      resources:
+        requests:
+          cpu: 2000m
+          memory: 8Gi
+          nvidia.com/gpu: 1
+        limits:
+          cpu: 4000m
+          memory: 16Gi
+          nvidia.com/gpu: 1
+      env:
+      - name: MEDIA_IDS
+        value: "{{workflow.parameters.media_ids}}"
+      - name: HOST
+        value: "{{workflow.parameters.host}}"
+      - name: TOKEN
+        value: "{{workflow.parameters.rest_token}}"
+
+      # Disable tracking (detection-only export)
+      - name: DISABLE_TRACKING
+        value: "false"
+
+      # ONNX model parameters
+      - name: ONNX_MODEL
+        value: "{{workflow.parameters.onnx_model}}"
+      - name: ONNX_BATCH_SIZE
+        value: "{{workflow.parameters.onnx_batch_size}}"
+
+      # Detection / NMS
+      - name: DETECTION_THRESHOLD
+        value: "{{workflow.parameters.detection_threshold}}"
+      - name: NMS_IOU_THRESHOLD
+        value: "{{workflow.parameters.nms_iou_threshold}}"
+
+      # Video processing
+      - name: FRAME_BUFFER_SIZE
+        value: "{{workflow.parameters.frame_buffer_size}}"
+      - name: STRIDE
+        value: "{{workflow.parameters.stride}}"
+      - name: START_SECONDS
+        value: "{{workflow.parameters.start_seconds}}"
+      - name: MAX_SECONDS
+        value: "{{workflow.parameters.max_seconds}}"
+
+      # Tracking parameters (ignored when DISABLE_TRACKING=true)
+      - name: MIN_TRACK_FRAMES
+        value: "{{workflow.parameters.min_track_frames}}"
+      - name: MAX_AGE
+        value: "{{workflow.parameters.max_age}}"
+      - name: MAX_OBS
+        value: "{{workflow.parameters.max_obs}}"
+      - name: DET_THRESH
+        value: "{{workflow.parameters.det_thresh}}"
+      - name: TRACK_IOU_THRESHOLD
+        value: "{{workflow.parameters.track_iou_threshold}}"
+
+      # Optional ONNX classifier refinement
+      - name: CLASSIFY_MODEL
+        value: "{{workflow.parameters.classify_model}}"
+      - name: CLASSIFY_BATCH_SIZE
+        value: "{{workflow.parameters.classify_batch_size}}"
+      - name: CLASSIFY_INPUT_NAME
+        value: "{{workflow.parameters.classify_input_name}}"
+      - name: CLASSIFY_LOGITS_OUTPUT
+        value: "{{workflow.parameters.classify_logits_output}}"
+
+      # Directories
+      - name: DOWNLOAD_DIR
+        value: "{{workflow.parameters.download_dir}}"
+      - name: OUTPUT_DIR
+        value: "{{workflow.parameters.output_dir}}"
+
+      # Verbose ONNX parse / filter logs (see track.onnx_3stage)
+      - name: ONNX_TRACK_DEBUG
+        value: "{{workflow.parameters.onnx_track_debug}}"
+      - name: LOG_LEVEL
+        value: "{{workflow.parameters.log_level}}"
+
+      volumeMounts:
+      - name: workdir
+        mountPath: /work
+      - name: dsai-volume
+        mountPath: /mnt/DeepSea-AI
+        readOnly: true
+      - name: m3-volume
+        mountPath: /mnt/M3
+        readOnly: true
+
+      command: ["/bin/bash", "-c"]
+      args:
+      - |
+        set -e
+        cd /app
+        python3 -m track.tator_onnx_3stage
+        find "${OUTPUT_DIR}" -name "*-tracks.tar.gz" > /tmp/archives.txt
+        echo "Generated archives:"
+        cat /tmp/archives.txt
+
+  - name: track-loading
+    inputs:
+      parameters:
+      - name: archives
+    container:
+      image: registry:5000/onnx:latest
+      imagePullPolicy: Always
+      securityContext:
+        runAsUser: 582
+        runAsGroup: 20
+      resources:
+        requests:
+          cpu: 1000m
+          memory: 4Gi
+        limits:
+          cpu: 2000m
+          memory: 8Gi
+      env:
+      - name: HOST
+        value: "{{workflow.parameters.host}}"
+      - name: TOKEN
+        value: "{{workflow.parameters.rest_token}}"
+      - name: PROJECT_ID
+        value: "{{workflow.parameters.project_id}}"
+      - name: VERSION_ID
+        value: "{{workflow.parameters.version_id}}"
+      - name: IOU_THRESHOLD
+        value: "{{workflow.parameters.iou_threshold}}"
+      - name: FRAME_GAP
+        value: "{{workflow.parameters.frame_gap}}"
+      - name: BEST_LABEL_BOX_ONLY
+        value: "{{workflow.parameters.best_label_box_only}}"
+      volumeMounts:
+      - name: workdir
+        mountPath: /work
+      - name: dsai-volume
+        mountPath: /mnt/DeepSea-AI
+        readOnly: true
+      - name: m3-volume
+        mountPath: /mnt/M3
+        readOnly: true
+      command: ["/bin/bash", "-c"]
+      args:
+      - |
+        set -e
+        echo "Loading tracks from archives..."
+        archives="{{inputs.parameters.archives}}"
+        if [ -z "${archives//[[:space:]]/}" ]; then
+          echo "No archives were provided; nothing to load."
+          exit 0
+        fi
+        while IFS= read -r archive; do
+          if [ -z "${archive//[[:space:]]/}" ]; then
+            continue
+          fi
+          if [ ! -f "$archive" ]; then
+            echo "WARNING: archive not found (skipping): $archive"
+            continue
+          fi
+          echo "Loading: $archive"
+          extra_args=""
+          if [ "${BEST_LABEL_BOX_ONLY}" = "true" ]; then
+            extra_args="--best-label-box-only"
+          fi
+          python3 /app/utils/load_tracks_tator.py \
+            --archive "$archive" \
+            --host "$HOST" \
+            --token "$TOKEN" \
+            --project-id "$PROJECT_ID" \
+            --version-id "$VERSION_ID" \
+            --iou-threshold "$IOU_THRESHOLD" \
+            --frame-gap "$FRAME_GAP" \
+            $extra_args
+        done <<< "$archives"
+        echo "All tracks loaded successfully!"
+
+  - name: export-to-dsai-share
+    inputs:
+      parameters:
+      - name: export_dir
+    container:
+      image: registry:5000/onnx:latest
+      imagePullPolicy: Always
+      securityContext:
+        runAsUser: 582
+        runAsGroup: 20
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: 1000m
+          memory: 2Gi
+      env:
+      - name: EXPORT_DIR
+        value: "{{inputs.parameters.export_dir}}"
+      volumeMounts:
+      - name: workdir
+        mountPath: /work
+      - name: dsai-volume
+        mountPath: /mnt/DeepSea-AI
+        readOnly: false
+      command: ["/bin/bash", "-c"]
+      args:
+      - |
+        set -euo pipefail
+        SRC_DIR="/work/output"
+        if [ -z "${EXPORT_DIR//[[:space:]]/}" ]; then
+          echo "EXPORT_DIR is empty; refusing to export."
+          exit 1
+        fi
+        if [ ! -d "$SRC_DIR" ]; then
+          echo "Source directory does not exist: $SRC_DIR"
+          exit 1
+        fi
+        mkdir -p "$EXPORT_DIR"
+        echo "Exporting $SRC_DIR -> $EXPORT_DIR"
+        # Avoid metadata-preserving copy flags on network shares (SMB/NAS), which can fail
+        # with driver errors even when file bytes are writable.
+        cp -vR "$SRC_DIR"/. "$EXPORT_DIR"/
+        echo "Export complete."
