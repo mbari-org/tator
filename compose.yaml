@@ -205,7 +205,8 @@ services:
     image: ${REGISTRY}/tator_postgis:${GIT_VERSION}
     container_name: create-extensions
     depends_on:
-      - postgis
+      postgis:
+        condition: service_healthy
     env_file:
       - ./.env
     environment:
@@ -214,18 +215,21 @@ services:
       - private
     entrypoint: >
       /bin/sh -c "
+      set -e;
       psql -U ${POSTGRES_USER} -h postgis -d tator_online -c 'CREATE EXTENSION IF NOT EXISTS ltree';
       psql -U ${POSTGRES_USER} -h postgis -d tator_online -c 'CREATE EXTENSION IF NOT EXISTS postgis';
       psql -U ${POSTGRES_USER} -h postgis -d tator_online -c 'CREATE EXTENSION IF NOT EXISTS vector';
       psql -U ${POSTGRES_USER} -h postgis -d tator_online -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm';
-      exit 0;
       "
 
   migrate:
     image: ${REGISTRY}/tator_online:${GIT_VERSION}
     container_name: migrate
     depends_on:
-      - gunicorn
+      postgis:
+        condition: service_healthy
+      create-extensions:
+        condition: service_completed_successfully
     env_file:
       - ./.env
     networks:
@@ -234,10 +238,10 @@ services:
       - ${DATA_DIR}/migrations:/tator_online/main/migrations
     entrypoint: >
       /bin/sh -c "
+      set -e;
       python3 manage.py makemigrations main;
       python3 manage.py makemigrations;
       python3 manage.py migrate;
-      exit 0;
       "
 
   ###################################################################
@@ -316,4 +320,3 @@ networks:
 volumes:
   mongodb_data:
     driver: local
-

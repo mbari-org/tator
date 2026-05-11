@@ -74,6 +74,13 @@ job_spec = {
             "type": "array",
             "items": {"$ref": "#/components/schemas/AlgorithmParameter"},
         },
+        "version_id": {
+            "description": "Localization/state version ID for workflows that reference "
+            "{{workflow.parameters.version_id}} (e.g. track upload target). Also passable via "
+            "extra_params; extra_params overrides this field when both are set.",
+            "type": "integer",
+            "nullable": True,
+        },
         "success_email_spec": {
             **email_spec,
             "nullable": True,
