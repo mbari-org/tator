@@ -108,6 +108,8 @@ def _client_from_config(
             connect_timeout=connect_timeout,
             read_timeout=read_timeout,
             retries={"max_attempts": max_attempts},
+            signature_version="s3v4",
+            s3={"addressing_style": "path"}
         )
         # TODO change back to virtual-host-style access when it works again, as path-style access is
         # on delayed deprecation
@@ -1004,3 +1006,4 @@ def get_storage_lookup(resources):
         resource.path: bucket_lookup[resource.bucket.pk] if resource.bucket else bucket_lookup[None]
         for resource in list(resources)
     }
+

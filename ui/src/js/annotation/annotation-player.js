@@ -1157,9 +1157,10 @@ export class AnnotationPlayer extends TatorElement {
       // If we are already on this frame save some resources and just show the preview as-is
       if (existing.frame != proposed_value) {
         const rect = this._slider.getBoundingClientRect();
-        let useImage = true;
-        let imageHeight = this._preview.img_height;
+        let useImage = this._video.scrubFramePreviewSupported();
+        let imageHeight = useImage ? this._preview.img_height : 0;
         if (
+          useImage &&
           this._videoStatus == "playing" &&
           this._video._scrub_idx == this._video._active_idx
         ) {
@@ -1194,11 +1195,19 @@ export class AnnotationPlayer extends TatorElement {
 
           if (this._preview.cancelled) {
             // We took to long and got cancelled.
-            frame.close();
+            if (frame?.close) {
+              frame.close();
+            }
             return;
           }
-          this._preview.image = frame;
-          frame.close();
+          if (frame == null) {
+            this._preview.info = { ...this._preview.info, image: false };
+          } else {
+            this._preview.image = frame;
+            if (frame.close) {
+              frame.close();
+            }
+          }
 
           // Get annotations for frame
           if (this._video._framedData.has(proposed_value)) {

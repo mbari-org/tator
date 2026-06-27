@@ -170,6 +170,8 @@ class TranscodeListAPI(BaseListView):
             media_obj, _, section_obj = _create_media(project, params, self.request.user)
             media_id = media_obj.id
             section_id = section_obj.id
+        logger.info("Transcode job endpoint %s API host: %s (internal HOST=%s, override=%s)",
+                    ENDPOINT, JOB_HOST, HOST, bool(_WORKER_API_OVERRIDE))
         response = requests.post(
             ENDPOINT,
             json=[
