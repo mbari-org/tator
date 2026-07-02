@@ -1042,6 +1042,9 @@ export class AnnotationMulti extends TatorElement {
       if (this._videoStatus == "playing" && playingOutOfScrub) {
         multiImage = false;
       }
+      if (multiImage && !video.every((v) => v.scrubFramePreviewSupported())) {
+        multiImage = false;
+      }
 
       if (multiImage) {
         bias += this._preview.img_height;
@@ -1075,14 +1078,21 @@ export class AnnotationMulti extends TatorElement {
             if (this._preview.cancelled) {
               // We took to long and got cancelled.
               for (let frame of frames) {
-                frame.close();
+                if (frame?.close) {
+                  frame.close();
+                }
               }
               return;
             }
 
-            this._preview.image = frames;
-            for (let frame of frames) {
-              frame.close();
+            frames = frames.filter((frame) => frame != null);
+            if (frames.length > 0) {
+              this._preview.image = frames;
+              for (let frame of frames) {
+                if (frame.close) {
+                  frame.close();
+                }
+              }
             }
           } catch (e) {
             console.error(`Failed to get frame ${proposed_value} ${e}`);

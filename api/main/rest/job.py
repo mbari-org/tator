@@ -148,6 +148,7 @@ class JobListAPI(BaseListView):
                 success_email_spec=params.get("success_email_spec"),
                 failure_email_spec=params.get("failure_email_spec"),
                 extra_params=extra_params,
+                version_id=params.get("version_id"),
             )
 
         # Retrieve the jobs so we have a list

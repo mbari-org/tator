@@ -93,6 +93,26 @@ def spell_out_params(params):
     return yaml_params
 
 
+def _merge_workflow_parameters(*parameter_lists):
+    """Merge Argo Workflow spec.arguments.parameters entries by name.
+
+    Later lists override earlier ones so manifest defaults can coexist with
+    API-injected parameters and client extra_params without duplicate names.
+    """
+    merged = {}
+    for lst in parameter_lists:
+        if not lst:
+            continue
+        for p in lst:
+            if not isinstance(p, dict):
+                continue
+            name = p.get("name")
+            if name is None:
+                continue
+            merged[name] = dict(p)
+    return list(merged.values())
+
+
 def get_client_image_name():
     """Returns the location and version of the client image to use"""
     registry = os.getenv("SYSTEM_IMAGES_REGISTRY")
@@ -283,6 +303,7 @@ class TatorAlgorithm(JobManagerMixin):
         success_email_spec=None,
         failure_email_spec=None,
         extra_params: list = [],
+        version_id=None,
     ):
         """Starts an algorithm job, substituting in parameters in the
         workflow spec.
@@ -297,54 +318,63 @@ class TatorAlgorithm(JobManagerMixin):
                     claim["spec"]["storageClassName"] = _select_storage_class()
                     logger.warning(f"Implicitly sc to pvc of Algo:{self.alg.pk}")
 
-        # Add in workflow parameters.
+        # Add in workflow parameters (merge by name so manifest + API + extra_params stay unique).
         existing_params = manifest["spec"].get("arguments", {}).get("parameters", [])
-        manifest["spec"]["arguments"] = {
-            "parameters": existing_params
-            + [
+        runtime_params = [
+            {
+                "name": "name",
+                "value": self.alg.name,
+            },
+            {
+                "name": "media_ids",
+                "value": media_ids,
+            },
+            {
+                "name": "gid",
+                "value": gid,
+            },
+            {
+                "name": "uid",
+                "value": uid,
+            },
+            {
+                "name": "host",
+                "value": f'{PROTO}{os.getenv("MAIN_HOST")}',
+            },
+            {
+                "name": "rest_url",
+                "value": f'{PROTO}{os.getenv("MAIN_HOST")}/rest',
+            },
+            {
+                "name": "rest_token",
+                "value": str(token),
+            },
+            {
+                "name": "tus_url",
+                "value": f'{PROTO}{os.getenv("MAIN_HOST")}/files/',
+            },
+            {
+                "name": "project_id",
+                "value": str(project),
+            },
+        ]
+        if version_id is not None:
+            runtime_params.append(
                 {
-                    "name": "name",
-                    "value": self.alg.name,
-                },
-                {
-                    "name": "media_ids",
-                    "value": media_ids,
-                },
-                {
-                    "name": "gid",
-                    "value": gid,
-                },
-                {
-                    "name": "uid",
-                    "value": uid,
-                },
-                {
-                    "name": "host",
-                    "value": f'{PROTO}{os.getenv("MAIN_HOST")}',
-                },
-                {
-                    "name": "rest_url",
-                    "value": f'{PROTO}{os.getenv("MAIN_HOST")}/rest',
-                },
-                {
-                    "name": "rest_token",
-                    "value": str(token),
-                },
-                {
-                    "name": "tus_url",
-                    "value": f'{PROTO}{os.getenv("MAIN_HOST")}/files/',
-                },
-                {
-                    "name": "project_id",
-                    "value": str(project),
-                },
-            ]
-        }
+                    "name": "version_id",
+                    "value": str(version_id),
+                }
+            )
 
-        # Add the non-standard extra parameters if provided
-        # Expected format of extra_params: list of dictionaries with 'name' and 'value' entries
-        # for each of the parameters. e.g. {{'name': 'hello_param', 'value': [1]}}
-        manifest["spec"]["arguments"]["parameters"].extend(extra_params)
+        # Expected format of extra_params: list of dicts with 'name' and 'value'.
+        # extra_params overrides runtime_params for the same name (e.g. version_id).
+        manifest["spec"]["arguments"] = {
+            "parameters": _merge_workflow_parameters(
+                existing_params,
+                runtime_params,
+                extra_params,
+            ),
+        }
 
         # Set labels and annotations for job management
         if "labels" not in manifest["metadata"]:
