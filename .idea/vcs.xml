@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="VcsDirectoryMappings">
+    <mapping directory="$PROJECT_DIR$" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/containers/svt_transcoder" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/containers/tator_transcode" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/scripts/packages/tator-js" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/scripts/packages/tator-py" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/scripts/packages/tator-r" vcs="Git" />
+  </component>
+</project>
