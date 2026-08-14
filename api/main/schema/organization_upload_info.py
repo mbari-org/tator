@@ -44,7 +44,7 @@ class OrganizationUploadInfoSchema(AutoSchema):
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 604800,
-                        "default": 86400,
+                        "default": 604800,
                     },
                 },
                 {
